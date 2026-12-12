@@ -11,3 +11,6 @@ tmdb:
   api:
     base-url: https://api.themoviedb.org/3
     token: ${TMDB_BEARER_TOKEN}
+
+server:
+  port: ${PORT:8080}
