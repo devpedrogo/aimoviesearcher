@@ -10,7 +10,11 @@ public class CorsConfig implements WebMvcConfigurer {
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
-                .allowedOriginPatterns("http://localhost:4200", "http://localhost:*") // Suporta wildcards em padrões com credentials
+                .allowedOriginPatterns(
+                    "http://localhost:4200",
+                    "http://localhost:*",
+                    "https://ai-movie-searcher-frontend.vercel.app"
+                ) // Suporta wildcards em padrões com credentials
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
                 .allowCredentials(true);
