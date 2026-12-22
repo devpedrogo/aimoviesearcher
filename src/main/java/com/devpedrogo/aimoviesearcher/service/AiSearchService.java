@@ -71,6 +71,41 @@ public class AiSearchService {
         }
     }
 
+    /**
+     * Extrai termos em inglês para buscar pistas de enredo nas palavras-chave do TMDB.
+     *
+     * @param prompt descrição original da busca
+     * @return até três termos de busca
+     */
+    public List<String> extractPlotKeywords(String prompt) {
+        try {
+            PlotKeywords result = chatClient.prompt()
+                    .system("""
+                        Extraia três conceitos de enredo em inglês para pesquisar no TMDB.
+                        Use substantivos simples e termos comuns de catálogo, de preferência
+                        uma palavra por conceito. Converta adjetivos em substantivos
+                        (por exemplo, obsessive em obsession). Inclua objetos mencionados
+                        e conceitos sobrenaturais quando a descrição os sugerir.
+                        Evite inventar acontecimentos ou usar títulos de obras.
+                        Retorne os termos na lista keywords.
+                        """)
+                    .user(prompt)
+                    .call()
+                    .entity(PlotKeywords.class);
+            if (result == null || result.keywords() == null) return List.of();
+            return result.keywords().stream()
+                    .filter(term -> term != null && !term.isBlank())
+                    .map(String::trim)
+                    .distinct()
+                    .limit(3)
+                    .toList();
+        } catch (Exception e) {
+            throw new AiProcessingException("Não foi possível extrair as pistas da busca.", e);
+        }
+    }
+
+    public record PlotKeywords(List<String> keywords) {}
+
     public record Candidate(int index, String title, String overview, String date) {}
 
     public record Evaluation(int index, boolean matches, String evidence) {}
