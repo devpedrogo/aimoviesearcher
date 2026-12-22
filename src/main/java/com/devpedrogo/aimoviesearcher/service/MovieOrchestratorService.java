@@ -85,8 +85,11 @@ public class MovieOrchestratorService {
             }
 
             List<TmdbMediaDto> ranked = aiSearchService.rankCandidates(prompt, List.copyOf(matches.values()));
-            if (!ranked.isEmpty() || attempt == 1 || evaluatedTitles.isEmpty()) {
+            if (!ranked.isEmpty()) {
                 return response(ranked);
+            }
+            if (attempt == 1 || evaluatedTitles.isEmpty()) {
+                return searchByPlotKeywords(prompt, parameters);
             }
             try {
                 parameters = aiSearchService.parseUserPrompt(prompt, List.copyOf(evaluatedTitles));
@@ -97,6 +100,24 @@ public class MovieOrchestratorService {
         return response(List.of());
     }
 
+    /**
+     * Busca candidatos pelas pistas do enredo quando os títulos sugeridos falham.
+     *
+     * @param prompt descrição original
+     * @param parameters filtros identificados na solicitação
+     * @return candidatos do catálogo aprovados pela avaliação
+     */
+    private TmdbSearchResponseDto searchByPlotKeywords(String prompt, SearchParameters parameters) {
+        try {
+            List<String> keywords = aiSearchService.extractPlotKeywords(prompt);
+            if (keywords == null || keywords.isEmpty()) return response(List.of());
+            List<TmdbMediaDto> candidates = tmdbService.discoverByKeywords(
+                    keywords, parameters.mediaType(), parameters.year());
+            return response(aiSearchService.rankCandidates(prompt, candidates));
+        } catch (AiProcessingException e) {
+            return response(List.of());
+        }
+    }
     /**
      * Verifica se o tipo da obra corresponde ao tipo solicitado.
      *
