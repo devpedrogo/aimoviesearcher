@@ -1,10 +1,13 @@
 package com.devpedrogo.aimoviesearcher.service;
 
 import com.devpedrogo.aimoviesearcher.dto.SearchParameters;
+import com.devpedrogo.aimoviesearcher.dto.TmdbMediaDto;
 import com.devpedrogo.aimoviesearcher.exception.AiProcessingException;
-
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Locale;
 
 @Service
 public class AiSearchService {
@@ -12,42 +15,139 @@ public class AiSearchService {
     private final ChatClient chatClient;
 
     /**
-     * Inicializa o serviço responsável por interpretar solicitações com IA.
+     * Inicializa o cliente usado para interpretar e avaliar buscas com IA.
      *
-     * @param chatClientBuilder construtor usado para criar o cliente de comunicação com o modelo
+     * @param chatClientBuilder construtor do cliente de conversa
      */
     public AiSearchService(ChatClient.Builder chatClientBuilder) {
         this.chatClient = chatClientBuilder.build();
     }
 
     /**
-     * Converte o texto informado pelo usuário em parâmetros estruturados de busca.
+     * Interpreta a descrição e solicita títulos candidatos ao modelo.
      *
-     * @param userPrompt descrição ou título informado pelo usuário
-     * @return parâmetros extraídos para localizar filmes ou séries no TMDB
-     * @throws AiProcessingException quando o texto não puder ser interpretado pela IA
+     * @param userPrompt título ou descrição fornecida pelo usuário
+     * @return parâmetros de busca extraídos pela IA
+     * @throws AiProcessingException quando a interpretação falha
      */
     public SearchParameters parseUserPrompt(String userPrompt) {
+        return parseUserPrompt(userPrompt, List.of());
+    }
+
+    /**
+     * Interpreta a descrição considerando títulos já avaliados e rejeitados.
+     *
+     * @param userPrompt título ou descrição fornecida pelo usuário
+     * @param excludedTitles títulos que devem ser evitados na nova tentativa
+     * @return parâmetros de busca extraídos pela IA
+     * @throws AiProcessingException quando a interpretação falha
+     */
+    public SearchParameters parseUserPrompt(String userPrompt, List<String> excludedTitles) {
         try {
             String systemPrompt = """
-                Você é um especialista e enciclopédia em cinema e TV.
-                Sua missão é identificar o filme ou série exato correspondente à descrição do usuário para ser buscado no TMDB.
-                
-                REGRAS OBRIGATÓRIAS PARA O CAMPO 'query':
-                1. Se o usuário fornecer uma sinopse, trama ou enredo (ex: 'filme de namorada obcecada após desejo do amigo se tornar realidade terror'), IDENTIFIQUE o título real do filme mais provável (ex: 'Wishcraft' ou 'Desejo Sombrio' ou 'Devil in the Flesh').
-                2. NUNCA retorne frases genéricas, lista de palavras-chave em inglês ou descrições no campo 'query'. Retorne APENAS o título comercial do filme ou série.
-                3. Se não tiver certeza absoluta de um único filme, retorne o título da obra mais famosa que melhor represente esse enredo.
-                
-                Responda ESTRITAMENTE no formato do objeto solicitado.
+                Identifique filmes ou séries a partir da descrição fornecida.
+                Dê prioridade aos acontecimentos concretos, objetos e relações mencionados.
+                Considere títulos internacionais e recentes. Pense também nos termos em inglês.
+                Retorne até cinco títulos reais que contenham esses acontecimentos.
+                Não inclua obras que compartilhem apenas gênero ou tema.
+                Se o usuário fornecer um título explícito, inclua esse título.
+                Se não conhecer uma obra compatível, retorne uma lista vazia.
+                Informe year apenas se o usuário mencionar o ano de lançamento.
+                Use mediaType movie para filme, tv para série e multi se não especificado.
                 """;
-
-            return chatClient.prompt()
+            SearchParameters parameters = chatClient.prompt()
                     .system(systemPrompt)
-                    .user(userPrompt)
+                    .user(excludedTitles.isEmpty() ? userPrompt
+                            : userPrompt + "\nTítulos já avaliados e rejeitados: " + excludedTitles
+                            + ". Procure outras obras que contenham os acontecimentos descritos.")
                     .call()
                     .entity(SearchParameters.class);
+            if (parameters == null) {
+                throw new IllegalStateException("A IA retornou uma resposta vazia.");
+            }
+            return parameters;
         } catch (Exception e) {
             throw new AiProcessingException("Não foi possível interpretar a solicitação com a IA.", e);
         }
+    }
+
+    public record Candidate(int index, String title, String overview, String date) {}
+
+    public record Evaluation(int index, boolean matches, String evidence) {}
+
+    public record RankedCandidates(List<Evaluation> candidates) {}
+
+    /**
+     * Avalia os candidatos pela descrição original e ordena os que possuem evidência de correspondência.
+     *
+     * @param prompt descrição original da busca
+     * @param media obras recuperadas do TMDB
+     * @return candidatos aceitos pela avaliação, em ordem de relevância
+     * @throws AiProcessingException quando a avaliação falha
+     */
+    public List<TmdbMediaDto> rankCandidates(String prompt, List<TmdbMediaDto> media) {
+        if (media.isEmpty()) {
+            return List.of();
+        }
+        List<Candidate> candidates = java.util.stream.IntStream.range(0, media.size())
+                .mapToObj(index -> {
+                    TmdbMediaDto item = media.get(index);
+                    return new Candidate(index, item.getDisplayTitle(), item.overview(), item.getDisplayDate());
+                }).toList();
+        try {
+            RankedCandidates ranked = chatClient.prompt()
+                    .system("""
+                        Compare cada candidato com os acontecimentos concretos descritos pelo usuário.
+                        Ordene os candidatos do mais compatível ao menos compatível.
+                        Para cada candidato, informe index, matches e evidence.
+                        matches deve ser false quando o enredo for incompatível ou houver apenas
+                        semelhança de gênero, tema ou relacionamento.
+                        evidence deve ser uma citação literal do título ou da sinopse fornecida
+                        que sustente a correspondência com uma pista específica da descrição.
+                        Para uma busca por título explícito, o próprio título pode servir de evidência.
+                        Se não houver evidência específica, use matches false e evidence vazio.
+                        """)
+                    .user("Descrição: " + prompt + "\nCandidatos: " + candidates)
+                    .call()
+                    .entity(RankedCandidates.class);
+            if (ranked == null || ranked.candidates() == null) {
+                return List.of();
+            }
+            return ranked.candidates().stream()
+                    .filter(item -> item != null && item.matches()
+                            && item.index() >= 0 && item.index() < media.size())
+                    .filter(item -> hasEvidence(media.get(item.index()), item.evidence()))
+                    .map(item -> media.get(item.index()))
+                    .distinct()
+                    .toList();
+        } catch (Exception e) {
+            throw new AiProcessingException("Não foi possível avaliar os candidatos com a IA.", e);
+        }
+    }
+
+    /**
+     * Verifica se a evidência fornecida pela IA aparece no título ou na sinopse.
+     *
+     * @param media obra avaliada
+     * @param evidence trecho citado pela IA
+     * @return true quando o trecho está presente na obra
+     */
+    private boolean hasEvidence(TmdbMediaDto media, String evidence) {
+        if (evidence == null || evidence.isBlank()) {
+            return false;
+        }
+        String quote = evidence.strip().toLowerCase(Locale.ROOT);
+        return containsQuote(media.getDisplayTitle(), quote) || containsQuote(media.overview(), quote);
+    }
+
+    /**
+     * Verifica se um trecho ocorre no texto, ignorando diferenças entre maiúsculas e minúsculas.
+     *
+     * @param text texto consultado
+     * @param quote trecho procurado
+     * @return true quando o texto contém o trecho
+     */
+    private boolean containsQuote(String text, String quote) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(quote);
     }
 }
