@@ -6,6 +6,7 @@ import com.devpedrogo.aimoviesearcher.dto.SearchParameters;
 import com.devpedrogo.aimoviesearcher.dto.TmdbMediaDto;
 import com.devpedrogo.aimoviesearcher.dto.TmdbSearchResponseDto;
 import com.devpedrogo.aimoviesearcher.exception.AiProcessingException;
+import com.devpedrogo.aimoviesearcher.exception.TmdbApiException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -126,6 +127,44 @@ class MovieOrchestratorServiceTest {
         when(ai.rankCandidates(prompt, List.of(matching))).thenReturn(List.of(matching));
 
         assertEquals(List.of(matching), service.searchWithAi(prompt).results());
+    }
+    @Test
+    @DisplayName("Usa busca textual quando a interpretação do Gemini falha")
+    void fallsBackWhenGeminiParsingFails() {
+        String prompt = "filme Arrival";
+        TmdbMediaDto movie = movie(11L, "Arrival", "Uma linguista encontra visitantes.");
+        TmdbMediaDto series = new TmdbMediaDto(12L, null, "Arrival", null, "tv", "Série", null, null, "2020-01-01", null);
+        TmdbSearchResponseDto fallback = response(movie, series);
+        when(ai.parseUserPrompt(prompt)).thenThrow(new AiProcessingException("falha", new RuntimeException()));
+        when(tmdb.searchMulti(prompt, null, "pt-BR")).thenReturn(fallback);
+
+        assertEquals(List.of(movie), service.searchWithAi(prompt).results());
+    }
+
+    @Test
+    @DisplayName("Usa busca textual quando a avaliação do Gemini falha")
+    void fallsBackWhenGeminiRankingFails() {
+        String prompt = "filme Arrival";
+        TmdbMediaDto candidate = movie(11L, "Arrival", "Uma linguista encontra visitantes.");
+        TmdbSearchResponseDto fallback = response(candidate);
+        when(ai.parseUserPrompt(prompt)).thenReturn(new SearchParameters(List.of("Arrival"), null, "movie"));
+        when(tmdb.searchMulti("Arrival", null, "pt-BR")).thenReturn(response(candidate));
+        when(ai.rankCandidates(prompt, List.of(candidate)))
+                .thenThrow(new AiProcessingException("falha", new RuntimeException()));
+        when(tmdb.searchMulti(prompt, null, "pt-BR")).thenReturn(fallback);
+
+        assertEquals(fallback, service.searchWithAi(prompt));
+    }
+
+    @Test
+    @DisplayName("Propaga a falha do TMDB para o handler padronizado")
+    void propagatesTmdbFailure() {
+        String prompt = "filme Arrival";
+        TmdbApiException failure = new TmdbApiException("TMDB indisponível");
+        when(ai.parseUserPrompt(prompt)).thenReturn(new SearchParameters(List.of("Arrival"), null, "movie"));
+        when(tmdb.searchMulti("Arrival", null, "pt-BR")).thenThrow(failure);
+
+        assertSame(failure, assertThrows(TmdbApiException.class, () -> service.searchWithAi(prompt)));
     }
     private static TmdbMediaDto movie(Long id, String title, String overview) {
         return new TmdbMediaDto(id, title, null, title, "movie", overview, null, "2025-01-01", null, null);
