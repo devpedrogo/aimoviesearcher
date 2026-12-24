@@ -1,82 +1,135 @@
-# 🎬 AI Movie Searcher
+# AI Movie Searcher API
 
-O **AI Movie Searcher** é uma aplicação web moderna (*Spring Boot 3 + Angular*) que utiliza a **IA do Google Gemini (3.8-Flash)** e a API do **TMDB** para interpretar sinopses, enredos e pesquisas em linguagem natural, exibindo os resultados em uma interface escura e minimalista inspirada no estilo do Gemini.
+API REST para pesquisar filmes e séries no TMDB por título ou descrição em linguagem natural. A busca com IA usa o Gemini para interpretar a descrição e ordenar os candidatos; quando a IA falha, tenta uma busca textual direta no TMDB.
 
----
+## Requisitos
 
-## 🚀 Tecnologias Utilizadas
+- Java 21 para executar localmente.
+- Docker com Docker Compose (opcional, para executar em contêiner).
+- Chave da API Gemini e token Bearer do TMDB.
 
-### Backend
-* **Java 17+** & **Spring Boot 3.x**
-* **Spring AI** (Integração com a API do Google Gemini via Structured Outputs)
-* **Spring WebFlux / WebClient** (Consumo assíncrono da API do TMDB)
-* **Global Exception Handling & CORS** (Tratamento centralizado de exceções e regras globais de acesso)
+Credenciais: [Google AI Studio](https://aistudio.google.com/app/apikey) e [TMDB API](https://developer.themoviedb.org/docs/getting-started).
 
-### Frontend
-* **Angular 18+** (Componentes Standalone & RxJS)
-* **Angular Material** (Ícones, spinners e elementos visuais)
-* **SCSS** (Layout responsivo com suporte a Glassmorphism e tema dark com gradiente)
+## Configuração
 
----
+Copie `.env.example` para `.env` e preencha os valores:
 
-## 🛠️ Arquitetura e Fluxo da Aplicação
-
-1. **Entrada do Usuário:** O usuário digita o título ou uma descrição informal de enredo na barra centralizada do frontend.
-2. **Processamento da IA (`AiSearchService`):** O backend envia a frase para o **Gemini 3.8-Flash**, que extrai e infere os parâmetros de busca (`query`, `year`, `mediaType`).
-3. **Orquestração e Recomendações (`MovieOrchestratorService`):** O sistema realiza a busca primária na API do **TMDB** (`/search/multi`) e enriquece os resultados com obras recomendadas (`/recommendations`).
-4. **Mecanismo de Fallback:** Caso a IA esteja indisponível ou ocorra falha na inferência, a busca é redirecionada automaticamente para a pesquisa direta por texto do TMDB.
-
----
-
-## 📋 Pré-requisitos
-
-* **Java 17** ou superior instalado
-* **Node.js** (v18+) e **Angular CLI**
-* Chave de API do **Google GenAI / Gemini**
-* Chave de API / Bearer Token do **TMDB**
-
----
-
-## 🔧 Configuração e Execução
-
-### 1. Configurar o Backend (Spring Boot)
-
-No arquivo `src/main/resources/application.yml`:
-
-```yaml
-spring:
-  ai:
-    google:
-      genai:
-        api-key: SUA_GEMINI_API_KEY
-
-tmdb:
-  api:
-    token: SEU_TMDB_BEARER_TOKEN
-    base-url: https://api.themoviedb.org/3
+```dotenv
+GEMINI_API_KEY=sua_chave_gemini
+TMDB_BEARER_TOKEN=seu_token_bearer_tmdb
+PORT=8080
 ```
 
-Execute o backend:
+`GEMINI_API_KEY` autentica o modelo `gemini-3.1-flash-lite`. `TMDB_BEARER_TOKEN` deve ser o token de leitura da API v4 do TMDB, usado como Bearer token. `PORT` define a porta publicada pelo Docker e, na execução local, a porta do servidor; o padrão é `8080`.
+
+Não versione o arquivo `.env` nem compartilhe suas credenciais.
+
+## Executar localmente
+
+Com Java 21 instalado, exporte as variáveis no terminal e inicie a aplicação.
+
+No Linux/macOS:
+
 ```bash
+export GEMINI_API_KEY="sua_chave_gemini"
+export TMDB_BEARER_TOKEN="seu_token_bearer_tmdb"
 ./mvnw spring-boot:run
 ```
-O servidor estará rodando em `http://localhost:8080`.
 
----
+No PowerShell:
 
-### 2. Configurar o Frontend (Angular)
-
-Navegue até a pasta do projeto Angular, instale as dependências e inicie o servidor de desenvolvimento:
-
-```bash
-npm install
-ng serve
+```powershell
+$env:GEMINI_API_KEY = "sua_chave_gemini"
+$env:TMDB_BEARER_TOKEN = "seu_token_bearer_tmdb"
+./mvnw.cmd spring-boot:run
 ```
 
-Acesse no navegador: `http://localhost:4200`
+O Spring Boot não carrega o arquivo `.env` automaticamente fora do Docker Compose.
 
----
+A API ficará disponível em `http://localhost:8080` (ou na porta definida em `PORT`).
 
-## 📝 Licença
+## Executar com Docker Compose
 
-Este projeto é de uso livre para fins educacionais e de estudo.
+Com Docker em execução e `.env` preenchido:
+
+```bash
+docker compose up --build
+```
+
+Para encerrar:
+
+```bash
+docker compose down
+```
+
+O Compose publica a porta indicada por `PORT` no host e encaminha para a porta `8080` do contêiner. A aplicação exige as duas credenciais; o Compose informa qual variável está faltando antes de iniciar.
+
+## Endpoints
+
+### Busca por texto
+
+```http
+GET /api/search/normal?query=Interestelar&year=2014
+```
+
+`query` é obrigatório. `year` é opcional e, quando informado, deve conter quatro dígitos.
+
+### Busca com IA
+
+```http
+GET /api/search/ai?prompt=filme%20sobre%20sonhos%20dentro%20de%20sonhos
+```
+
+`prompt` é obrigatório. A API retorna os candidatos de filmes e séries mais compatíveis com a descrição. Se a interpretação ou avaliação do Gemini falhar, tenta pesquisar o texto original diretamente no TMDB.
+
+### Resposta de sucesso
+
+Os dois endpoints retornam um objeto de paginação com `page`, `results`, `total_pages` e `total_results`. Cada resultado pode incluir título/nome, tipo de mídia (`movie` ou `tv`), sinopse, data e nota:
+
+```json
+{
+  "page": 1,
+  "results": [
+    {
+      "id": 157336,
+      "title": "Interestelar",
+      "name": null,
+      "original_title": "Interstellar",
+      "media_type": "movie",
+      "overview": "Uma equipe viaja além desta galáxia para descobrir se a humanidade tem futuro entre as estrelas.",
+      "poster_path": "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
+      "release_date": "2014-11-05",
+      "first_air_date": null,
+      "vote_average": 8.4,
+      "displayTitle": "Interestelar",
+      "displayDate": "2014-11-05"
+    }
+  ],
+  "total_pages": 1,
+  "total_results": 1
+}
+```
+
+### Erros
+
+Erros usam o formato `{ "status", "error", "message", "timestamp" }`.
+
+| HTTP | Significado |
+| --- | --- |
+| `400` | Parâmetro ausente ou inválido, ou busca vazia. |
+| `502` | Falha ao consultar o TMDB. A busca com IA tenta fallback textual quando o Gemini falha. |
+| `500` | Erro inesperado no servidor. |
+
+## Swagger / OpenAPI
+
+Com a aplicação em execução, abra [Swagger UI](http://localhost:8080/swagger-ui.html). O documento OpenAPI está em [JSON](http://localhost:8080/v3/api-docs).
+
+## Testes
+
+Execute os testes automatizados sem chamadas a serviços externos:
+
+```bash
+./mvnw test
+```
+
+Os testes de busca ao vivo ficam desativados por padrão. Para ativá-los, configure `GEMINI_API_KEY` e `TMDB_BEARER_TOKEN` e defina `RUN_LIVE_SEARCH_TESTS=true` no ambiente do processo de teste. Esses testes consomem as APIs externas e podem depender de rede, credenciais e disponibilidade dos serviços.
