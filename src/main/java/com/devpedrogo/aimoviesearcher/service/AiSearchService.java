@@ -106,18 +106,18 @@ public class AiSearchService {
 
     public record PlotKeywords(List<String> keywords) {}
 
-    public record Candidate(int index, String title, String overview, String date) {}
+    public record Candidate(int index, String title, String originalTitle, String overview, String date) {}
 
-    public record Evaluation(int index, boolean matches, String evidence) {}
+    public record Evaluation(int index, boolean matches, int score, String evidence) {}
 
     public record RankedCandidates(List<Evaluation> candidates) {}
 
     /**
-     * Avalia os candidatos pela descrição original e ordena os que possuem evidência de correspondência.
+     * Avalia as sinopses e ordena os candidatos pela correspondência com a busca.
      *
      * @param prompt descrição original da busca
      * @param media obras recuperadas do TMDB
-     * @return candidatos aceitos pela avaliação, em ordem de relevância
+     * @return candidatos com evidência suficiente, em ordem de pontuação
      * @throws AiProcessingException quando a avaliação falha
      */
     public List<TmdbMediaDto> rankCandidates(String prompt, List<TmdbMediaDto> media) {
@@ -127,20 +127,23 @@ public class AiSearchService {
         List<Candidate> candidates = java.util.stream.IntStream.range(0, media.size())
                 .mapToObj(index -> {
                     TmdbMediaDto item = media.get(index);
-                    return new Candidate(index, item.getDisplayTitle(), item.overview(), item.getDisplayDate());
+                    return new Candidate(index, item.getDisplayTitle(), item.originalTitle(),
+                            item.overview(), item.getDisplayDate());
                 }).toList();
         try {
             RankedCandidates ranked = chatClient.prompt()
                     .system("""
-                        Compare cada candidato com os acontecimentos concretos descritos pelo usuário.
-                        Ordene os candidatos do mais compatível ao menos compatível.
-                        Para cada candidato, informe index, matches e evidence.
-                        matches deve ser false quando o enredo for incompatível ou houver apenas
-                        semelhança de gênero, tema ou relacionamento.
-                        evidence deve ser uma citação literal do título ou da sinopse fornecida
-                        que sustente a correspondência com uma pista específica da descrição.
-                        Para uma busca por título explícito, o próprio título pode servir de evidência.
-                        Se não houver evidência específica, use matches false e evidence vazio.
+                        Compare a descrição original com a sinopse de cada candidato.
+                        Para cada candidato, informe index, matches, score e evidence.
+                        Use score inteiro de 0 a 100.
+                        90 a 100: título explicitamente solicitado ou enredo com pistas específicas compatíveis.
+                        75 a 89: várias pistas importantes compatíveis.
+                        60 a 74: ao menos uma pista específica compatível, sem contradições importantes.
+                        0 a 59: apenas tema ou gênero semelhante, pistas insuficientes ou contradições.
+                        Use matches false para pontuação abaixo de 60.
+                        evidence deve ser uma citação literal da sinopse que sustente a correspondência.
+                        Para uma busca por título explícito, use o título correspondente como evidence.
+                        Não invente detalhes ausentes na sinopse. Se não houver evidência, use evidence vazio.
                         """)
                     .user("Descrição: " + prompt + "\nCandidatos: " + candidates)
                     .call()
@@ -148,40 +151,66 @@ public class AiSearchService {
             if (ranked == null || ranked.candidates() == null) {
                 return List.of();
             }
-            return ranked.candidates().stream()
-                    .filter(item -> item != null && item.matches()
-                            && item.index() >= 0 && item.index() < media.size())
-                    .filter(item -> hasEvidence(media.get(item.index()), item.evidence()))
-                    .map(item -> media.get(item.index()))
-                    .distinct()
-                    .toList();
+            return selectRankedCandidates(prompt, media, ranked.candidates());
         } catch (Exception e) {
             throw new AiProcessingException("Não foi possível avaliar os candidatos com a IA.", e);
         }
     }
 
     /**
-     * Verifica se a evidência fornecida pela IA aparece no título ou na sinopse.
+     * Valida as avaliações e ordena os candidatos pela pontuação.
      *
-     * @param media obra avaliada
-     * @param evidence trecho citado pela IA
-     * @return true quando o trecho está presente na obra
+     * @param prompt descrição original
+     * @param media candidatos na ordem enviada ao modelo
+     * @param evaluations avaliações recebidas do modelo
+     * @return obras aceitas, sem duplicatas
      */
-    private boolean hasEvidence(TmdbMediaDto media, String evidence) {
+    List<TmdbMediaDto> selectRankedCandidates(String prompt, List<TmdbMediaDto> media,
+                                             List<Evaluation> evaluations) {
+        return evaluations.stream()
+                .filter(item -> item != null && item.matches() && item.score() >= 60 && item.score() <= 100
+                        && item.index() >= 0 && item.index() < media.size())
+                .filter(item -> hasEvidence(prompt, media.get(item.index()), item.evidence()))
+                .sorted(java.util.Comparator.comparingInt(Evaluation::score).reversed()
+                        .thenComparingInt(Evaluation::index))
+                .map(item -> media.get(item.index()))
+                .distinct()
+                .toList();
+    }
+
+    private boolean hasEvidence(String prompt, TmdbMediaDto media, String evidence) {
         if (evidence == null || evidence.isBlank()) {
             return false;
         }
         String quote = evidence.strip().toLowerCase(Locale.ROOT);
-        return containsQuote(media.getDisplayTitle(), quote) || containsQuote(media.overview(), quote);
+        if (quote.length() >= 8 && containsQuote(media.overview(), quote)) {
+            return true;
+        }
+        boolean isTitle = quote.equals(lower(media.title())) || quote.equals(lower(media.name()))
+                || quote.equals(lower(media.originalTitle()));
+        return isTitle && containsTitle(prompt, quote);
     }
 
-    /**
-     * Verifica se um trecho ocorre no texto, ignorando diferenças entre maiúsculas e minúsculas.
-     *
-     * @param text texto consultado
-     * @param quote trecho procurado
-     * @return true quando o texto contém o trecho
-     */
+    private boolean containsTitle(String prompt, String title) {
+        String normalizedPrompt = normalize(prompt);
+        String normalizedTitle = normalize(title);
+        return !normalizedTitle.isEmpty() && (" " + normalizedPrompt + " ")
+                .contains(" " + normalizedTitle + " ");
+    }
+
+    private String normalize(String value) {
+        if (value == null) return "";
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^\\p{L}\\p{N}]+", " ")
+                .trim();
+    }
+
+    private String lower(String value) {
+        return value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
+    }
+
     private boolean containsQuote(String text, String quote) {
         return text != null && text.toLowerCase(Locale.ROOT).contains(quote);
     }
