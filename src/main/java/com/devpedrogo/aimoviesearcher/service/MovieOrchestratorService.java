@@ -33,82 +33,84 @@ public class MovieOrchestratorService {
     }
 
     /**
-     * Busca candidatos no catálogo a partir da descrição, avalia a relevância e tenta novas hipóteses quando necessário.
+     * Interpreta a busca, consulta candidatos e usa pesquisa direta se o Gemini falhar.
      *
-     * @param prompt título ou descrição da obra procurada
-     * @return resultados avaliados ou a busca direta quando a interpretação por IA falha
-     * @throws IllegalArgumentException quando a descrição está vazia
+     * @param prompt descrição ou título informado pelo usuário
+     * @return resultados relevantes da pesquisa
+     * @throws IllegalArgumentException quando a busca está vazia
+     * @throws com.devpedrogo.aimoviesearcher.exception.TmdbApiException quando o TMDB falha
      */
     public TmdbSearchResponseDto searchWithAi(String prompt) {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("Informe uma descrição ou título para a busca.");
         }
 
-        SearchParameters parameters;
         try {
-            parameters = aiSearchService.parseUserPrompt(prompt);
+            return searchWithAiAndFallback(prompt);
         } catch (AiProcessingException e) {
-            String type = requestedType(prompt, "multi");
-            String year = requestedYear(prompt, null);
-            TmdbSearchResponseDto fallback = tmdbService.searchMulti(prompt, year, "pt-BR");
-            if (fallback == null || fallback.results() == null) return response(List.of());
-            return response(fallback.results().stream()
-                    .filter(media -> media != null && matchesType(media.mediaType(), type))
-                    .filter(media -> matchesYear(media, year))
-                    .toList());
+            return fallbackDirectSearch(prompt);
         }
+    }
 
+    private TmdbSearchResponseDto searchWithAiAndFallback(String prompt) {
+        SearchParameters parameters = aiSearchService.parseUserPrompt(prompt);
         if (parameters == null) return response(List.of());
+
         String requestedType = requestedType(prompt, parameters.mediaType());
         String requestedYear = requestedYear(prompt, parameters.year());
-
         List<String> evaluatedTitles = new ArrayList<>();
         Map<String, TmdbMediaDto> matches = new LinkedHashMap<>();
+
         for (int attempt = 0; attempt < 2; attempt++) {
-            if (parameters == null) return response(List.of());
+            Set<String> queries = new LinkedHashSet<>();
             if (parameters.candidateTitles() != null) {
-                Set<String> queries = new LinkedHashSet<>();
                 for (String title : parameters.candidateTitles()) {
                     if (title != null && !title.isBlank() && queries.size() < 5
                             && !evaluatedTitles.contains(title.trim())) {
                         queries.add(title.trim());
                     }
                 }
-                evaluatedTitles.addAll(queries);
-                for (String title : queries) {
-                    TmdbSearchResponseDto result = tmdbService.searchMulti(title, requestedYear, "pt-BR");
-                    if (result == null || result.results() == null) {
-                        continue;
-                    }
-                    List<TmdbMediaDto> candidates = result.results().stream()
-                            .filter(media -> media != null && media.id() != null)
-                            .filter(media -> matchesType(media.mediaType(), requestedType))
-                            .filter(media -> matchesYear(media, requestedYear))
-                            .toList();
-                    TmdbMediaDto match = candidates.stream()
-                            .filter(media -> matchesTitle(media, title))
-                            .findFirst()
-                            .orElse(candidates.isEmpty() ? null : candidates.get(0));
-                    if (match != null) {
-                        matches.putIfAbsent(match.mediaType() + ":" + match.id(), match);
-                    }
+            }
+
+            evaluatedTitles.addAll(queries);
+            for (String title : queries) {
+                TmdbSearchResponseDto result = tmdbService.searchMulti(title, requestedYear, "pt-BR");
+                if (result == null || result.results() == null) continue;
+
+                List<TmdbMediaDto> candidates = result.results().stream()
+                        .filter(media -> media != null && media.id() != null)
+                        .filter(media -> matchesType(media.mediaType(), requestedType))
+                        .filter(media -> matchesYear(media, requestedYear))
+                        .toList();
+                TmdbMediaDto match = candidates.stream()
+                        .filter(media -> matchesTitle(media, title))
+                        .findFirst()
+                        .orElse(candidates.isEmpty() ? null : candidates.get(0));
+                if (match != null) {
+                    matches.putIfAbsent(match.mediaType() + ":" + match.id(), match);
                 }
             }
 
             List<TmdbMediaDto> ranked = aiSearchService.rankCandidates(prompt, List.copyOf(matches.values()));
-            if (!ranked.isEmpty()) {
-                return response(ranked);
-            }
+            if (!ranked.isEmpty()) return response(ranked);
             if (attempt == 1 || evaluatedTitles.isEmpty()) {
                 return searchByPlotKeywords(prompt, requestedType, requestedYear);
             }
-            try {
-                parameters = aiSearchService.parseUserPrompt(prompt, List.copyOf(evaluatedTitles));
-            } catch (AiProcessingException e) {
-                return response(List.of());
-            }
+            parameters = aiSearchService.parseUserPrompt(prompt, List.copyOf(evaluatedTitles));
+            if (parameters == null) return response(List.of());
         }
         return response(List.of());
+    }
+
+    private TmdbSearchResponseDto fallbackDirectSearch(String prompt) {
+        String type = requestedType(prompt, "multi");
+        String year = requestedYear(prompt, null);
+        TmdbSearchResponseDto fallback = tmdbService.searchMulti(prompt, year, "pt-BR");
+        if (fallback == null || fallback.results() == null) return response(List.of());
+        return response(fallback.results().stream()
+                .filter(media -> media != null && matchesType(media.mediaType(), type))
+                .filter(media -> matchesYear(media, year))
+                .toList());
     }
 
     /**
@@ -120,19 +122,15 @@ public class MovieOrchestratorService {
      * @return candidatos do catálogo aprovados pela avaliação
      */
     private TmdbSearchResponseDto searchByPlotKeywords(String prompt, String requestedType, String requestedYear) {
-        try {
-            List<String> keywords = aiSearchService.extractPlotKeywords(prompt);
-            if (keywords == null || keywords.isEmpty()) return response(List.of());
-            List<TmdbMediaDto> candidates = tmdbService.discoverByKeywords(
-                    keywords, requestedType, requestedYear);
-            List<TmdbMediaDto> filtered = candidates.stream()
-                    .filter(media -> media != null && matchesType(media.mediaType(), requestedType))
-                    .filter(media -> matchesYear(media, requestedYear))
-                    .toList();
-            return response(aiSearchService.rankCandidates(prompt, filtered));
-        } catch (AiProcessingException e) {
-            return response(List.of());
-        }
+        List<String> keywords = aiSearchService.extractPlotKeywords(prompt);
+        if (keywords == null || keywords.isEmpty()) return response(List.of());
+        List<TmdbMediaDto> candidates = tmdbService.discoverByKeywords(
+                keywords, requestedType, requestedYear);
+        List<TmdbMediaDto> filtered = candidates.stream()
+                .filter(media -> media != null && matchesType(media.mediaType(), requestedType))
+                .filter(media -> matchesYear(media, requestedYear))
+                .toList();
+        return response(aiSearchService.rankCandidates(prompt, filtered));
     }
 
     /**
