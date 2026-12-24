@@ -48,8 +48,19 @@ public class MovieOrchestratorService {
         try {
             parameters = aiSearchService.parseUserPrompt(prompt);
         } catch (AiProcessingException e) {
-            return tmdbService.searchMulti(prompt, null, "pt-BR");
+            String type = requestedType(prompt, "multi");
+            String year = requestedYear(prompt, null);
+            TmdbSearchResponseDto fallback = tmdbService.searchMulti(prompt, year, "pt-BR");
+            if (fallback == null || fallback.results() == null) return response(List.of());
+            return response(fallback.results().stream()
+                    .filter(media -> media != null && matchesType(media.mediaType(), type))
+                    .filter(media -> matchesYear(media, year))
+                    .toList());
         }
+
+        if (parameters == null) return response(List.of());
+        String requestedType = requestedType(prompt, parameters.mediaType());
+        String requestedYear = requestedYear(prompt, parameters.year());
 
         List<String> evaluatedTitles = new ArrayList<>();
         Map<String, TmdbMediaDto> matches = new LinkedHashMap<>();
@@ -65,14 +76,14 @@ public class MovieOrchestratorService {
                 }
                 evaluatedTitles.addAll(queries);
                 for (String title : queries) {
-                    TmdbSearchResponseDto result = tmdbService.searchMulti(title, parameters.year(), "pt-BR");
+                    TmdbSearchResponseDto result = tmdbService.searchMulti(title, requestedYear, "pt-BR");
                     if (result == null || result.results() == null) {
                         continue;
                     }
-                    String requestedType = parameters.mediaType();
                     List<TmdbMediaDto> candidates = result.results().stream()
                             .filter(media -> media != null && media.id() != null)
                             .filter(media -> matchesType(media.mediaType(), requestedType))
+                            .filter(media -> matchesYear(media, requestedYear))
                             .toList();
                     TmdbMediaDto match = candidates.stream()
                             .filter(media -> matchesTitle(media, title))
@@ -89,7 +100,7 @@ public class MovieOrchestratorService {
                 return response(ranked);
             }
             if (attempt == 1 || evaluatedTitles.isEmpty()) {
-                return searchByPlotKeywords(prompt, parameters);
+                return searchByPlotKeywords(prompt, requestedType, requestedYear);
             }
             try {
                 parameters = aiSearchService.parseUserPrompt(prompt, List.copyOf(evaluatedTitles));
@@ -104,20 +115,73 @@ public class MovieOrchestratorService {
      * Busca candidatos pelas pistas do enredo quando os títulos sugeridos falham.
      *
      * @param prompt descrição original
-     * @param parameters filtros identificados na solicitação
+     * @param requestedType tipo solicitado na busca
+     * @param requestedYear ano solicitado na busca
      * @return candidatos do catálogo aprovados pela avaliação
      */
-    private TmdbSearchResponseDto searchByPlotKeywords(String prompt, SearchParameters parameters) {
+    private TmdbSearchResponseDto searchByPlotKeywords(String prompt, String requestedType, String requestedYear) {
         try {
             List<String> keywords = aiSearchService.extractPlotKeywords(prompt);
             if (keywords == null || keywords.isEmpty()) return response(List.of());
             List<TmdbMediaDto> candidates = tmdbService.discoverByKeywords(
-                    keywords, parameters.mediaType(), parameters.year());
-            return response(aiSearchService.rankCandidates(prompt, candidates));
+                    keywords, requestedType, requestedYear);
+            List<TmdbMediaDto> filtered = candidates.stream()
+                    .filter(media -> media != null && matchesType(media.mediaType(), requestedType))
+                    .filter(media -> matchesYear(media, requestedYear))
+                    .toList();
+            return response(aiSearchService.rankCandidates(prompt, filtered));
         } catch (AiProcessingException e) {
             return response(List.of());
         }
     }
+
+    /**
+     * Identifica o tipo solicitado no texto ou usa o tipo inferido pela IA.
+     */
+    private String requestedType(String prompt, String inferred) {
+        String text = " " + normalize(prompt) + " ";
+        var types = java.util.regex.Pattern.compile("\\b(filme|filmes|movie|movies|film|films|serie|series|show|shows)\\b")
+                .matcher(text);
+        if (!types.find()) return normalizeType(inferred);
+        String first = types.group();
+        int firstEnd = types.end();
+        if (types.find()) {
+            String between = text.substring(firstEnd, types.start());
+            // Quando os tipos aparecem ligados por "e" ou "ou", ambos são aceitos.
+            if (between.matches(".*\\b(e|ou|and|or)\\b.*")) return "multi";
+        }
+        return first.matches("filme|filmes|movie|movies|film|films") ? "movie" : "tv";
+    }
+
+    /** Mantém apenas o tipo de mídia reconhecido pelo catálogo. */
+    private String normalizeType(String type) {
+        if ("movie".equalsIgnoreCase(type)) return "movie";
+        if ("tv".equalsIgnoreCase(type)) return "tv";
+        return "multi";
+    }
+
+    /**
+     * Aceita o ano indicado na descrição e reconhece expressões explícitas de lançamento.
+     */
+    private String requestedYear(String prompt, String year) {
+        if (year != null && year.matches("[0-9]{4}")
+                && java.util.regex.Pattern.compile("(?<![0-9])" + year + "(?![0-9])")
+                        .matcher(prompt).find()) {
+            return year;
+        }
+        var matcher = java.util.regex.Pattern.compile(
+                "\\b(?:ano|de|em|lancado|lancada|lancamento|released|from)\\s+(?:de\\s+)?((?:18|19|20)[0-9]{2})\\b")
+                .matcher(normalize(prompt));
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    /** Verifica o ano de lançamento ou estreia da obra. */
+    private boolean matchesYear(TmdbMediaDto media, String year) {
+        if (year == null) return true;
+        String date = media.getDisplayDate();
+        return date != null && date.startsWith(year + "-");
+    }
+
     /**
      * Verifica se o tipo da obra corresponde ao tipo solicitado.
      *
