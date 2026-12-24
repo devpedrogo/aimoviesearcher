@@ -36,11 +36,19 @@ public class TmdbService {
      * @throws TmdbApiException quando ocorre uma falha durante a consulta ao TMDB
      */
     public TmdbSearchResponseDto searchMulti(String query, String year, String language) {
+        if (query == null || query.isBlank()) {
+            throw new IllegalArgumentException("Informe um título ou termo para a busca.");
+        }
+        String normalizedQuery = query.strip();
+        String normalizedYear = year == null || year.isBlank() ? null : year.strip();
+        if (normalizedYear != null && !normalizedYear.matches("[0-9]{4}")) {
+            throw new IllegalArgumentException("O ano deve conter quatro dígitos.");
+        }
         try {
             TmdbSearchResponseDto rawResponse = tmdbWebClient.get()
                     .uri(uriBuilder -> uriBuilder
                             .path("/search/multi")
-                            .queryParam("query", query)
+                            .queryParam("query", normalizedQuery)
                             .queryParam("language", language != null ? language : "pt-BR")
                             .queryParam("include_adult", false)
                             .build())
@@ -49,11 +57,11 @@ public class TmdbService {
                     .timeout(Duration.ofSeconds(10))
                     .block();
 
-            if (year != null && !year.isBlank() && rawResponse != null && rawResponse.results() != null) {
+            if (normalizedYear != null && rawResponse != null && rawResponse.results() != null) {
                 List<TmdbMediaDto> filteredResults = rawResponse.results().stream()
                         .filter(media -> {
                             String date = media.getDisplayDate();
-                            return date != null && date.startsWith(year);
+                            return date != null && date.startsWith(normalizedYear + "-");
                         })
                         .toList();
 
@@ -154,7 +162,8 @@ public class TmdbService {
      *
      * @param id identificador da mídia no TMDB
      * @param mediaType tipo da mídia; "movie" identifica filmes e os demais valores identificam séries
-     * @return lista de recomendações ou uma lista vazia quando a consulta falhar
+     * @return lista de recomendações
+     * @throws TmdbApiException quando a consulta falha
      */
     public List<TmdbMediaDto> getRecommendations(Long id, String mediaType) {
         try {
@@ -174,8 +183,7 @@ public class TmdbService {
 
             return response != null && response.results() != null ? response.results() : List.of();
         } catch (Exception e) {
-            // Se falhar a recomendação, retorna lista vazia sem derrubar a busca principal
-            return List.of();
+            throw new TmdbApiException("Falha ao consultar recomendações no TMDB.", e);
         }
     }
 }
