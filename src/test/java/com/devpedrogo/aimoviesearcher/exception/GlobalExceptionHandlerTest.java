@@ -31,6 +31,14 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("Retorna erro 404 padronizado quando o título não existe")
+    void mapsMissingTitleToNotFound() {
+        var response = handler.handleTitleNotFoundException(new TitleNotFoundException("Título não encontrado", null));
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertErrorBody(response.getBody(), 404, "Título não encontrado");
+    }
+
+    @Test
     @DisplayName("Retorna erro 400 para argumentos inválidos")
     void mapsInvalidArgumentsToBadRequest() {
         var response = handler.handleIllegalArgumentException(new IllegalArgumentException("query vazia"));
