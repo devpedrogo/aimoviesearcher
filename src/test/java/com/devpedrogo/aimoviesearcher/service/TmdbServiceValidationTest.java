@@ -1,6 +1,5 @@
 package com.devpedrogo.aimoviesearcher.service;
 
-import com.devpedrogo.aimoviesearcher.exception.TmdbApiException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.reactive.function.client.WebClient;
