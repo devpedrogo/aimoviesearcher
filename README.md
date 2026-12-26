@@ -82,6 +82,14 @@ GET /api/search/ai?prompt=filme%20sobre%20sonhos%20dentro%20de%20sonhos
 
 `prompt` é obrigatório. A API retorna os candidatos de filmes e séries mais compatíveis com a descrição. Se a interpretação ou avaliação do Gemini falhar, tenta pesquisar o texto original diretamente no TMDB.
 
+### Detalhes e onde assistir
+
+```http
+GET /api/titles/movie/27205?region=BR
+```
+
+Use o `media_type` e o `id` de um item retornado pela busca. O tipo aceita `movie` ou `tv`; `region` é opcional e usa `BR` como padrão. A resposta inclui dados adicionais, gêneros, elenco principal, duração/temporadas e provedores separados em assinatura, gratuito, anúncios, aluguel e compra. A disponibilidade pode não existir para alguns títulos ou regiões. Os dados de disponibilidade são fornecidos pelo JustWatch via TMDB; a interface deve atribuir a fonte como JustWatch. O link retornado direciona para a página de disponibilidade do TMDB e não garante um link direto de reprodução.
+
 ### Resposta de sucesso
 
 Os dois endpoints retornam um objeto de paginação com `page`, `results`, `total_pages` e `total_results`. Cada resultado pode incluir título/nome, tipo de mídia (`movie` ou `tv`), sinopse, data e nota:
