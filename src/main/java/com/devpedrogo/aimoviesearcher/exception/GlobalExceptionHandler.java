@@ -36,6 +36,11 @@ public class GlobalExceptionHandler {
                 "Não foi possível consultar o catálogo de filmes e séries.");
     }
 
+    @ExceptionHandler(TitleNotFoundException.class)
+    public ResponseEntity<ErrorResponseDto> handleTitleNotFoundException(TitleNotFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, "Título não encontrado", ex.getMessage());
+    }
+
     /**
      * Trata parâmetros inválidos informados pelo cliente.
      *
