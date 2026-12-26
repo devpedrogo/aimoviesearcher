@@ -2,8 +2,12 @@ package com.devpedrogo.aimoviesearcher.service;
 
 import com.devpedrogo.aimoviesearcher.dto.TmdbMediaDto;
 import com.devpedrogo.aimoviesearcher.dto.TmdbSearchResponseDto;
+import com.devpedrogo.aimoviesearcher.dto.TitleDetailsDto;
 import com.devpedrogo.aimoviesearcher.exception.TmdbApiException;
+import com.devpedrogo.aimoviesearcher.exception.TitleNotFoundException;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
@@ -11,6 +15,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 
 @Service
 public class TmdbService {
@@ -78,6 +83,152 @@ public class TmdbService {
             throw new TmdbApiException("Falha na consulta de mídia na API do TMDB.", e);
         }
     }
+
+    /**
+     * Carrega os detalhes de um título e agrega as plataformas que o oferecem na região solicitada.
+     * A consulta de disponibilidade usa dados fornecidos pelo JustWatch via TMDB.
+     *
+     * @param mediaType tipo da mídia: movie ou tv
+     * @param id identificador do título no TMDB
+     * @param region país da disponibilidade no formato ISO 3166-1; BR quando não informado
+     * @return detalhes normalizados e provedores separados por modalidade
+     * @throws IllegalArgumentException quando tipo, identificador ou região são inválidos
+     * @throws TitleNotFoundException quando o TMDB não encontra o título
+     * @throws TmdbApiException quando uma consulta ao TMDB falha
+     */
+    public TitleDetailsDto getTitleDetails(String mediaType, Long id, String region) {
+        String normalizedType = mediaType == null ? "" : mediaType.strip().toLowerCase(Locale.ROOT);
+        if (!"movie".equals(normalizedType) && !"tv".equals(normalizedType)) {
+            throw new IllegalArgumentException("O tipo deve ser 'movie' ou 'tv'.");
+        }
+        if (id == null || id <= 0) {
+            throw new IllegalArgumentException("O identificador do título deve ser positivo.");
+        }
+        String normalizedRegion = region == null || region.isBlank()
+                ? "BR" : region.strip().toUpperCase(Locale.ROOT);
+        if (!normalizedRegion.matches("[A-Z]{2}")) {
+            throw new IllegalArgumentException("A região deve usar um código ISO de dois caracteres.");
+        }
+
+        try {
+            TmdbTitleDetails details = tmdbWebClient.get()
+                    .uri(builder -> builder.path("/" + normalizedType + "/" + id)
+                            .queryParam("language", "pt-BR")
+                            .queryParam("append_to_response", "credits")
+                            .build())
+                    .retrieve()
+                    .bodyToMono(TmdbTitleDetails.class)
+                    .timeout(Duration.ofSeconds(10))
+                    .block();
+            if (details == null) {
+                throw new TitleNotFoundException("Título não encontrado no TMDB.", null);
+            }
+
+            TmdbWatchProviders providers = tmdbWebClient.get()
+                    .uri(builder -> builder.path("/" + normalizedType + "/" + id + "/watch/providers").build())
+                    .retrieve()
+                    .bodyToMono(TmdbWatchProviders.class)
+                    .timeout(Duration.ofSeconds(10))
+                    .block();
+
+            ProviderRegion regionalProviders = providers == null || providers.results() == null
+                    ? null : providers.results().get(normalizedRegion);
+            return mapTitleDetails(details, normalizedType, normalizedRegion, regionalProviders);
+        } catch (WebClientResponseException.NotFound e) {
+            throw new TitleNotFoundException("Título não encontrado no TMDB.", e);
+        } catch (TitleNotFoundException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new TmdbApiException("Falha ao consultar os detalhes do título no TMDB.", e);
+        }
+    }
+
+    private TitleDetailsDto mapTitleDetails(TmdbTitleDetails details, String mediaType,
+                                             String region, ProviderRegion regionalProviders) {
+        List<TitleDetailsDto.Genre> genres = details.genres() == null ? List.of()
+                : details.genres().stream().map(genre -> new TitleDetailsDto.Genre(genre.id(), genre.name())).toList();
+        List<TitleDetailsDto.CastMember> cast = details.credits() == null || details.credits().cast() == null
+                ? List.of()
+                : details.credits().cast().stream().filter(member -> member.id() != null)
+                        .limit(10)
+                        .map(member -> new TitleDetailsDto.CastMember(
+                                member.id(), member.name(), member.character(), member.profilePath()))
+                        .toList();
+        TitleDetailsDto.WatchAvailability availability = new TitleDetailsDto.WatchAvailability(
+                region,
+                "JustWatch",
+                regionalProviders == null ? null : regionalProviders.link(),
+                mapProviders(regionalProviders == null ? null : regionalProviders.flatrate()),
+                mapProviders(regionalProviders == null ? null : regionalProviders.free()),
+                mapProviders(regionalProviders == null ? null : regionalProviders.ads()),
+                mapProviders(regionalProviders == null ? null : regionalProviders.rent()),
+                mapProviders(regionalProviders == null ? null : regionalProviders.buy()));
+
+        return new TitleDetailsDto(
+                details.id(),
+                mediaType,
+                details.title() != null ? details.title() : details.name(),
+                details.originalTitle() != null ? details.originalTitle() : details.originalName(),
+                details.overview(),
+                details.tagline(),
+                genres,
+                details.posterPath(),
+                details.backdropPath(),
+                details.releaseDate(),
+                details.firstAirDate(),
+                details.runtime(),
+                details.episodeRuntime() == null ? List.of() : details.episodeRuntime(),
+                details.numberOfSeasons(),
+                details.numberOfEpisodes(),
+                details.status(),
+                details.voteAverage(),
+                details.voteCount(),
+                cast,
+                availability);
+    }
+
+    private List<TitleDetailsDto.Provider> mapProviders(List<TmdbProvider> providers) {
+        if (providers == null) return List.of();
+        return providers.stream()
+                .map(provider -> new TitleDetailsDto.Provider(provider.providerId(), provider.providerName(),
+                        provider.logoPath(), provider.displayPriority()))
+                .toList();
+    }
+
+    private record TmdbTitleDetails(
+            Long id,
+            String title,
+            String name,
+            @JsonProperty("original_title") String originalTitle,
+            @JsonProperty("original_name") String originalName,
+            String overview,
+            String tagline,
+            List<TmdbGenre> genres,
+            @JsonProperty("poster_path") String posterPath,
+            @JsonProperty("backdrop_path") String backdropPath,
+            @JsonProperty("release_date") String releaseDate,
+            @JsonProperty("first_air_date") String firstAirDate,
+            Integer runtime,
+            @JsonProperty("episode_run_time") List<Integer> episodeRuntime,
+            @JsonProperty("number_of_seasons") Integer numberOfSeasons,
+            @JsonProperty("number_of_episodes") Integer numberOfEpisodes,
+            String status,
+            @JsonProperty("vote_average") Double voteAverage,
+            @JsonProperty("vote_count") Integer voteCount,
+            TmdbCredits credits) {}
+
+    private record TmdbGenre(Long id, String name) {}
+    private record TmdbCredits(List<TmdbCastMember> cast) {}
+    private record TmdbCastMember(Long id, String name, String character,
+                                  @JsonProperty("profile_path") String profilePath) {}
+    private record TmdbWatchProviders(Map<String, ProviderRegion> results) {}
+    private record ProviderRegion(String link, @JsonProperty("flatrate") List<TmdbProvider> flatrate,
+                                  List<TmdbProvider> free, List<TmdbProvider> ads,
+                                  List<TmdbProvider> rent, List<TmdbProvider> buy) {}
+    private record TmdbProvider(@JsonProperty("provider_id") Long providerId,
+                                @JsonProperty("provider_name") String providerName,
+                                @JsonProperty("logo_path") String logoPath,
+                                @JsonProperty("display_priority") Integer displayPriority) {}
 
     /**
      * Recupera filmes ou séries pelas palavras-chave de enredo do TMDB.
