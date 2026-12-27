@@ -7,7 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record ErrorResponseDto(
     @Schema(description = "Código HTTP", example = "502")
     int status,
-    @Schema(description = "Descrição do erro", example = "Erro de Comunicação com TMDB")
+    @Schema(description = "Descrição do erro", example = "Falha no TMDB")
     String error,
     @Schema(description = "Detalhe do erro")
     String message,

@@ -1,14 +1,15 @@
 package com.devpedrogo.aimoviesearcher.dto;
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import java.util.List;
 
 public record SearchParameters(
-    @JsonPropertyDescription("Se a solicitação se referir a um filme/série exato e famoso, retorne o título. Caso seja a descrição de uma premissa/enredo, retorne as principais palavras-chave em inglês e português separadas por espaço (Ex: 'wish obsessed girlfriend horror').")    
-    String query,
+    @JsonPropertyDescription("Até cinco títulos reais de filmes ou séries que correspondam à solicitação, em ordem de probabilidade.")
+    List<String> candidateTitles,
 
-    @JsonPropertyDescription("O ano de lançamento (YYYY) se mencionado ou inferido. Deixar nulo se não houver um ano claro.")
+    @JsonPropertyDescription("Ano de lançamento explicitamente solicitado, no formato YYYY, ou nulo.")
     String year,
 
-    @JsonPropertyDescription("O tipo de mídia desejada: 'movie' para filmes, 'tv' para séries ou 'multi' se indeterminado.")
+    @JsonPropertyDescription("Tipo solicitado: movie, tv ou multi quando não especificado.")
     String mediaType
 ) {}

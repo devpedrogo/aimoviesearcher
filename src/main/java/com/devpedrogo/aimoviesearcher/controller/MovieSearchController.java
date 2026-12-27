@@ -30,7 +30,8 @@ public class MovieSearchController {
     @GetMapping("/normal")
     @Operation(summary = "Busca por texto", description = "Pesquisa filmes e séries no TMDB por texto e, opcionalmente, ano.")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Resultados encontrados"),
+            @ApiResponse(responseCode = "200", description = "Resultados encontrados",
+                    content = @Content(schema = @Schema(implementation = TmdbSearchResponseDto.class))),
             @ApiResponse(responseCode = "400", description = "Parâmetro inválido ou ausente"),
             @ApiResponse(responseCode = "502", description = "Falha na comunicação com o TMDB",
                     content = @Content(schema = @Schema(implementation = ErrorResponseDto.class))),
@@ -40,7 +41,7 @@ public class MovieSearchController {
     public ResponseEntity<TmdbSearchResponseDto> searchNormal(
             @Parameter(description = "Título ou termos de busca", example = "Interestelar")
             @RequestParam String query,
-            @Parameter(description = "Ano de lançamento", example = "2014")
+            @Parameter(description = "Ano de lançamento com quatro dígitos", example = "2014")
             @RequestParam(required = false) String year) {
         
         return ResponseEntity.ok(tmdbService.searchMulti(query, year, "pt-BR"));
@@ -49,7 +50,8 @@ public class MovieSearchController {
     @GetMapping("/ai")
     @Operation(summary = "Busca com IA", description = "Interpreta a descrição e busca títulos correspondentes; se a IA falhar, pesquisa o texto diretamente.")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Resultados encontrados"),
+            @ApiResponse(responseCode = "200", description = "Resultados encontrados",
+                    content = @Content(schema = @Schema(implementation = TmdbSearchResponseDto.class))),
             @ApiResponse(responseCode = "400", description = "Parâmetro inválido ou ausente"),
             @ApiResponse(responseCode = "502", description = "Falha na comunicação com o TMDB",
                     content = @Content(schema = @Schema(implementation = ErrorResponseDto.class))),
@@ -57,7 +59,7 @@ public class MovieSearchController {
                     content = @Content(schema = @Schema(implementation = ErrorResponseDto.class)))
     })
     public ResponseEntity<TmdbSearchResponseDto> searchWithAi(
-            @Parameter(description = "Descrição do filme ou série desejado", example = "filme sobre sonhos dentro de sonhos")
+            @Parameter(description = "Título ou descrição em linguagem natural de um filme ou série", example = "filme sobre sonhos dentro de sonhos")
             @RequestParam String prompt) {
         return ResponseEntity.ok(movieOrchestratorService.searchWithAi(prompt));
     }
