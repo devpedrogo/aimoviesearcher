@@ -6,6 +6,7 @@ import com.devpedrogo.aimoviesearcher.dto.TitleDetailsDto;
 import com.devpedrogo.aimoviesearcher.exception.TmdbApiException;
 import com.devpedrogo.aimoviesearcher.exception.TitleNotFoundException;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -40,6 +41,8 @@ public class TmdbService {
      * @return resposta da busca contendo os resultados encontrados
      * @throws TmdbApiException quando ocorre uma falha durante a consulta ao TMDB
      */
+    @Cacheable(cacheNames = "tmdb-search",
+            key = "(#query == null ? '' : #query.strip().toLowerCase()) + '|' + (#year == null ? '' : #year.strip()) + '|' + (#language == null ? 'pt-BR' : #language)")
     public TmdbSearchResponseDto searchMulti(String query, String year, String language) {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Informe um título ou termo para a busca.");
@@ -96,6 +99,8 @@ public class TmdbService {
      * @throws TitleNotFoundException quando o TMDB não encontra o título
      * @throws TmdbApiException quando uma consulta ao TMDB falha
      */
+    @Cacheable(cacheNames = "tmdb-title-details",
+            key = "(#mediaType == null ? '' : #mediaType.strip().toLowerCase()) + '|' + #id + '|' + (#region == null || #region.isBlank() ? 'BR' : #region.strip().toUpperCase())")
     public TitleDetailsDto getTitleDetails(String mediaType, Long id, String region) {
         String normalizedType = mediaType == null ? "" : mediaType.strip().toLowerCase(Locale.ROOT);
         if (!"movie".equals(normalizedType) && !"tv".equals(normalizedType)) {
@@ -238,6 +243,8 @@ public class TmdbService {
      * @param year ano opcional de lançamento ou estreia
      * @return candidatos encontrados no catálogo
      */
+    @Cacheable(cacheNames = "tmdb-discovery",
+            key = "(#keywords == null ? 'null' : #keywords.toString()) + '|' + (#mediaType == null ? '' : #mediaType.toLowerCase()) + '|' + (#year == null ? '' : #year)")
     public List<TmdbMediaDto> discoverByKeywords(List<String> keywords, String mediaType, String year) {
         if (keywords == null || keywords.isEmpty()) return List.of();
         try {
@@ -316,6 +323,8 @@ public class TmdbService {
      * @return lista de recomendações
      * @throws TmdbApiException quando a consulta falha
      */
+    @Cacheable(cacheNames = "tmdb-recommendations",
+            key = "#id + '|' + (#mediaType == null ? '' : #mediaType.toLowerCase())")
     public List<TmdbMediaDto> getRecommendations(Long id, String mediaType) {
         try {
             String path = "movie".equalsIgnoreCase(mediaType) 
