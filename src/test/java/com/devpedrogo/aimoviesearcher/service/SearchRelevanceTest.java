@@ -56,6 +56,19 @@ class SearchRelevanceTest {
     }
 
     @Test
+    @DisplayName("Aceita continuações quando a busca usa o nome-base da franquia")
+    void acceptsFranchiseSequelsForExplicitFranchiseSearch() {
+        var frozen = movie(1L, "Frozen", "Duas irmãs vivem uma aventura.");
+        var sequel = movie(2L, "Frozen II", "Anna e Elsa partem em uma nova jornada.");
+        var evaluations = List.of(
+                new AiSearchService.Evaluation(0, true, 100, "Frozen"),
+                new AiSearchService.Evaluation(1, true, 90, "Frozen II"));
+
+        assertEquals(List.of(frozen, sequel), ranking.selectRankedCandidates(
+                "filme Frozen", List.of(frozen, sequel), evaluations));
+    }
+
+    @Test
     @DisplayName("Desempata pontuações pela ordem original e remove repetições")
     void preservesInputOrderForTies() {
         var first = movie(1L, "A", "Uma viagem espacial começa.");
