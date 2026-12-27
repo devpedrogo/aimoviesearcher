@@ -145,7 +145,10 @@ public class AiSearchService {
                         Para uma busca por título explícito, use o título correspondente como evidence.
                         Não invente detalhes ausentes na sinopse. Se não houver evidência, use evidence vazio.
                         """)
-                    .user("Descrição: " + prompt + "\nCandidatos: " + candidates)
+                    .user("Search description: " + prompt
+                            + "\nWhen the query is a franchise name, include sequels with the same base title, "
+                            + "rank the exact title first, and exclude unrelated titles."
+                            + "\nCandidates: " + candidates)
                     .call()
                     .entity(RankedCandidates.class);
             if (ranked == null || ranked.candidates() == null) {
@@ -194,8 +197,15 @@ public class AiSearchService {
     private boolean containsTitle(String prompt, String title) {
         String normalizedPrompt = normalize(prompt);
         String normalizedTitle = normalize(title);
-        return !normalizedTitle.isEmpty() && (" " + normalizedPrompt + " ")
-                .contains(" " + normalizedTitle + " ");
+        if (normalizedTitle.isEmpty()) return false;
+        if ((" " + normalizedPrompt + " ").contains(" " + normalizedTitle + " ")) return true;
+
+        String franchiseQuery = normalizedPrompt
+                .replaceFirst("^(?:(?:filmes?|movies?|films?|series?|shows?)\\s+)+", "")
+                .replaceFirst("^(?:(?:do|da|de|the|about|sobre)\\s+)+", "")
+                .replaceFirst("\\s+(?:(?:do\\s+ano|ano|de)\\s+)?(?:18|19|20)[0-9]{2}$", "")
+                .trim();
+        return franchiseQuery.length() >= 3 && normalizedTitle.startsWith(franchiseQuery + " ");
     }
 
     private String normalize(String value) {
