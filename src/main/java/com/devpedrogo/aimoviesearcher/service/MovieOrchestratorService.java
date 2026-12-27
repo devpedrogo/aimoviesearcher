@@ -4,6 +4,7 @@ import com.devpedrogo.aimoviesearcher.dto.SearchParameters;
 import com.devpedrogo.aimoviesearcher.dto.TmdbMediaDto;
 import com.devpedrogo.aimoviesearcher.dto.TmdbSearchResponseDto;
 import com.devpedrogo.aimoviesearcher.exception.AiProcessingException;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
@@ -43,6 +44,7 @@ public class MovieOrchestratorService {
      * @throws IllegalArgumentException quando a busca está vazia
      * @throws com.devpedrogo.aimoviesearcher.exception.TmdbApiException quando o TMDB falha
      */
+    @Cacheable(cacheNames = "ai-search", key = "#prompt == null ? '' : #prompt.strip().toLowerCase()")
     public TmdbSearchResponseDto searchWithAi(String prompt) {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("Informe uma descrição ou título para a busca.");
