@@ -47,6 +47,23 @@ class MovieOrchestratorServiceTest {
     }
 
     @Test
+    @DisplayName("Mantém continuações retornadas pelo TMDB ao buscar uma franquia")
+    void keepsSequelsWhenSearchingByFranchiseTitle() {
+        String prompt = "filme homem aranha";
+        TmdbMediaDto spiderMan = movie(1L, "Homem-Aranha", "Peter Parker protege Nova York.");
+        TmdbMediaDto spiderManTwo = movie(2L, "Homem-Aranha 2", "Peter Parker enfrenta um novo inimigo.");
+        TmdbMediaDto noWayHome = movie(3L, "Homem-Aranha: Sem Volta Para Casa", "Peter Parker encara as consequências.");
+        List<TmdbMediaDto> candidates = List.of(spiderMan, spiderManTwo, noWayHome);
+        when(ai.parseUserPrompt(prompt)).thenReturn(new SearchParameters(List.of("Homem-Aranha"), null, "movie"));
+        when(tmdb.searchMulti("Homem-Aranha", null, "pt-BR"))
+                .thenReturn(response(spiderMan, spiderManTwo, noWayHome));
+        when(ai.rankCandidates(prompt, candidates)).thenReturn(candidates);
+
+        assertEquals(candidates, service.searchWithAi(prompt).results());
+        verify(ai).rankCandidates(prompt, candidates);
+    }
+
+    @Test
     @DisplayName("Remove duplicatas por tipo e ID e respeita o tipo solicitado")
     void deduplicatesByMediaTypeAndIdAndRespectsRequestedType() {
         TmdbMediaDto movie = movie(7L, "Alien", "Sinopse");
