@@ -18,6 +18,9 @@ import java.util.Set;
 @Service
 public class MovieOrchestratorService {
 
+    private static final int MAX_RESULTS_PER_TITLE_QUERY = 10;
+    private static final int MAX_CANDIDATES_TO_RANK = 30;
+
     private final AiSearchService aiSearchService;
     private final TmdbService tmdbService;
 
@@ -82,12 +85,12 @@ public class MovieOrchestratorService {
                         .filter(media -> matchesType(media.mediaType(), requestedType))
                         .filter(media -> matchesYear(media, requestedYear))
                         .toList();
-                TmdbMediaDto match = candidates.stream()
-                        .filter(media -> matchesTitle(media, title))
-                        .findFirst()
-                        .orElse(candidates.isEmpty() ? null : candidates.get(0));
-                if (match != null) {
-                    matches.putIfAbsent(match.mediaType() + ":" + match.id(), match);
+                for (TmdbMediaDto candidate : candidates.stream()
+                        .sorted(java.util.Comparator.comparingInt(media -> matchesTitle(media, title) ? 0 : 1))
+                        .limit(MAX_RESULTS_PER_TITLE_QUERY)
+                        .toList()) {
+                    if (matches.size() >= MAX_CANDIDATES_TO_RANK) break;
+                    matches.putIfAbsent(candidate.mediaType() + ":" + candidate.id(), candidate);
                 }
             }
 
