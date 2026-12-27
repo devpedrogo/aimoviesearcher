@@ -48,6 +48,12 @@ O Spring Boot não carrega o arquivo `.env` automaticamente fora do Docker Compo
 
 A API ficará disponível em `http://localhost:8080` (ou na porta definida em `PORT`).
 
+## Cache
+
+A API usa Caffeine em memória, dentro do processo, sem Redis ou outro serviço externo. Buscas com IA expiram após 5 minutos; resultados de busca e descoberta, após 15 minutos; detalhes, após 1 hora. Cada cache também tem limite de entradas para controlar o uso de memória.
+
+No Render, o cache pertence a cada instância e é perdido quando a instância reinicia ou um novo deploy é feito. Se houver mais de uma instância, cada uma mantém seu próprio cache.
+
 ## Executar com Docker Compose
 
 Com Docker em execução e `.env` preenchido:
