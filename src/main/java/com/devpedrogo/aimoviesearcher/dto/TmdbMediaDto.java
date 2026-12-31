@@ -1,6 +1,7 @@
 package com.devpedrogo.aimoviesearcher.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 @Schema(description = "Filme ou série retornado pelo TMDB")
@@ -13,6 +14,7 @@ public record TmdbMediaDto(
     String name, // O TMDB usa 'name' para séries e 'title' para filmes
     
     @JsonProperty("original_title")
+    @JsonAlias("original_name")
     @Schema(description = "Título original")
     String originalTitle,
     
