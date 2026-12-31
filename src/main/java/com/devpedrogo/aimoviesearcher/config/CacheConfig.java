@@ -22,6 +22,8 @@ public class CacheConfig {
         cacheManager.setCaches(List.of(
                 cache("ai-search", 100, Duration.ofMinutes(5)),
                 cache("tmdb-search", 250, Duration.ofMinutes(15)),
+                cache("tmdb-genres", 2, Duration.ofHours(24)),
+                cache("tmdb-browse", 500, Duration.ofMinutes(15)),
                 cache("tmdb-title-details", 250, Duration.ofHours(1)),
                 cache("tmdb-discovery", 100, Duration.ofMinutes(15)),
                 cache("tmdb-recommendations", 100, Duration.ofMinutes(15))));
