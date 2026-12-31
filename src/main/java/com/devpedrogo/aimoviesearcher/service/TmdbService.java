@@ -3,6 +3,7 @@ package com.devpedrogo.aimoviesearcher.service;
 import com.devpedrogo.aimoviesearcher.dto.TmdbMediaDto;
 import com.devpedrogo.aimoviesearcher.dto.TmdbSearchResponseDto;
 import com.devpedrogo.aimoviesearcher.dto.TitleDetailsDto;
+import com.devpedrogo.aimoviesearcher.dto.GenreDto;
 import com.devpedrogo.aimoviesearcher.exception.TmdbApiException;
 import com.devpedrogo.aimoviesearcher.exception.TitleNotFoundException;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -85,6 +86,98 @@ public class TmdbService {
         } catch (Exception e) {
             throw new TmdbApiException("Falha na consulta de mídia na API do TMDB.", e);
         }
+    }
+
+    /**
+     * Lista os gêneros do TMDB para um tipo de mídia e idioma.
+     *
+     * @param mediaType tipo da mídia: movie ou tv
+     * @return gêneros localizados em português brasileiro
+     * @throws IllegalArgumentException quando o tipo não é movie ou tv
+     * @throws TmdbApiException quando o TMDB falha
+     */
+    @Cacheable(cacheNames = "tmdb-genres",
+            key = "#mediaType == null ? '' : #mediaType.strip().toLowerCase()")
+    public List<GenreDto> getGenres(String mediaType) {
+        String normalizedType = normalizeBrowseType(mediaType);
+        try {
+            TmdbGenreResponse response = tmdbWebClient.get()
+                    .uri(builder -> builder.path("/genre/" + normalizedType + "/list")
+                            .queryParam("language", "pt-BR")
+                            .build())
+                    .retrieve()
+                    .bodyToMono(TmdbGenreResponse.class)
+                    .timeout(Duration.ofSeconds(10))
+                    .block();
+            if (response == null || response.genres() == null) return List.of();
+            return response.genres().stream()
+                    .map(genre -> new GenreDto(genre.id(), genre.name()))
+                    .toList();
+        } catch (Exception e) {
+            if (e instanceof IllegalArgumentException illegalArgumentException) throw illegalArgumentException;
+            throw new TmdbApiException("Falha ao consultar gêneros no TMDB.", e);
+        }
+    }
+
+    /**
+     * Descobre títulos populares ou filtrados por gênero, preservando o formato usado pelas buscas.
+     *
+     * @param mediaType tipo da mídia: movie ou tv
+     * @param genreId identificador opcional do gênero
+     * @param requestedPage página solicitada, entre 1 e 500; usa 1 quando nula
+     * @return página de resultados com o tipo de mídia preenchido em cada item
+     * @throws IllegalArgumentException quando tipo, gênero ou página são inválidos
+     * @throws TmdbApiException quando o TMDB falha
+     */
+    @Cacheable(cacheNames = "tmdb-browse",
+            key = "(#mediaType == null ? '' : #mediaType.strip().toLowerCase()) + '|' + #genreId + '|' + (#requestedPage == null ? 1 : #requestedPage)")
+    public TmdbSearchResponseDto discover(String mediaType, Long genreId, Integer requestedPage) {
+        String normalizedType = normalizeBrowseType(mediaType);
+        if (genreId != null && genreId <= 0) {
+            throw new IllegalArgumentException("O identificador do gênero deve ser positivo.");
+        }
+        int page = requestedPage == null ? 1 : requestedPage;
+        if (page < 1 || page > 500) {
+            throw new IllegalArgumentException("A página deve estar entre 1 e 500.");
+        }
+
+        try {
+            TmdbSearchResponseDto response = tmdbWebClient.get()
+                    .uri(builder -> {
+                        builder.path("/discover/" + normalizedType)
+                                .queryParam("language", "pt-BR")
+                                .queryParam("include_adult", false)
+                                .queryParam("sort_by", "popularity.desc")
+                                .queryParam("page", page);
+                        if (genreId != null) builder.queryParam("with_genres", genreId);
+                        return builder.build();
+                    })
+                    .retrieve()
+                    .bodyToMono(TmdbSearchResponseDto.class)
+                    .timeout(Duration.ofSeconds(10))
+                    .block();
+            if (response == null) return new TmdbSearchResponseDto(page, List.of(), 0, 0);
+
+            List<TmdbMediaDto> results = response.results() == null ? List.of()
+                    : response.results().stream()
+                            .filter(media -> media != null)
+                            .map(media -> new TmdbMediaDto(media.id(), media.title(), media.name(),
+                                    media.originalTitle(), normalizedType, media.overview(), media.posterPath(),
+                                    media.releaseDate(), media.firstAirDate(), media.voteAverage()))
+                            .toList();
+            return new TmdbSearchResponseDto(response.page(), results, response.totalPages(), response.totalResults());
+        } catch (Exception e) {
+            if (e instanceof IllegalArgumentException illegalArgumentException) throw illegalArgumentException;
+            throw new TmdbApiException("Falha ao explorar títulos no TMDB.", e);
+        }
+    }
+
+    private String normalizeBrowseType(String mediaType) {
+        String normalizedType = mediaType == null ? "" : mediaType.strip().toLowerCase(Locale.ROOT);
+        if (!"movie".equals(normalizedType) && !"tv".equals(normalizedType)) {
+            throw new IllegalArgumentException("O tipo deve ser 'movie' ou 'tv'.");
+        }
+        return normalizedType;
     }
 
     /**
@@ -222,6 +315,7 @@ public class TmdbService {
             @JsonProperty("vote_count") Integer voteCount,
             TmdbCredits credits) {}
 
+    private record TmdbGenreResponse(List<TmdbGenre> genres) {}
     private record TmdbGenre(Long id, String name) {}
     private record TmdbCredits(List<TmdbCastMember> cast) {}
     private record TmdbCastMember(Long id, String name, String character,
