@@ -50,7 +50,7 @@ A API ficará disponível em `http://localhost:8080` (ou na porta definida em `P
 
 ## Cache
 
-A API usa Caffeine em memória, dentro do processo, sem Redis ou outro serviço externo. Buscas com IA expiram após 5 minutos; resultados de busca e descoberta, após 15 minutos; detalhes, após 1 hora. Cada cache também tem limite de entradas para controlar o uso de memória.
+A API usa Caffeine em memória, dentro do processo, sem Redis ou outro serviço externo. Buscas com IA expiram após 5 minutos; gêneros ficam em cache por 24 horas; resultados de busca e descoberta, após 15 minutos; detalhes, após 1 hora. Cada cache também tem limite de entradas para controlar o uso de memória.
 
 No Render, o cache pertence a cada instância e é perdido quando a instância reinicia ou um novo deploy é feito. Se houver mais de uma instância, cada uma mantém seu próprio cache.
 
@@ -96,9 +96,27 @@ GET /api/titles/movie/27205?region=BR
 
 Use o `media_type` e o `id` de um item retornado pela busca. O tipo aceita `movie` ou `tv`; `region` é opcional e usa `BR` como padrão. A resposta inclui dados adicionais, gêneros, elenco principal, duração/temporadas e provedores separados em assinatura, gratuito, anúncios, aluguel e compra. A disponibilidade pode não existir para alguns títulos ou regiões. Os dados de disponibilidade são fornecidos pelo JustWatch via TMDB; a interface deve atribuir a fonte como JustWatch. O link retornado direciona para a página de disponibilidade do TMDB e não garante um link direto de reprodução.
 
+### Gêneros
+
+```http
+GET /api/genres?type=movie
+GET /api/genres?type=tv
+```
+
+Retorna uma lista de objetos `{ "id", "name" }` localizada em português brasileiro. Os IDs são específicos do catálogo de filmes ou séries; use o `type` correspondente ao solicitar a descoberta.
+
+### Descoberta e filtros
+
+```http
+GET /api/discover?type=movie
+GET /api/discover?type=tv&genreId=10765&page=2
+```
+
+`type` é obrigatório (`movie` ou `tv`). `genreId` é opcional; sem ele, a API retorna títulos populares para preencher a tela inicial. `page` é opcional, começa em `1` e aceita valores de `1` a `500`. A resposta usa o mesmo formato de paginação da busca e informa `media_type` em cada item.
+
 ### Resposta de sucesso
 
-Os dois endpoints retornam um objeto de paginação com `page`, `results`, `total_pages` e `total_results`. Cada resultado pode incluir título/nome, tipo de mídia (`movie` ou `tv`), sinopse, data e nota:
+Os endpoints de busca e descoberta retornam um objeto de paginação com `page`, `results`, `total_pages` e `total_results`. Cada resultado pode incluir título/nome, tipo de mídia (`movie` ou `tv`), sinopse, data e nota:
 
 ```json
 {
