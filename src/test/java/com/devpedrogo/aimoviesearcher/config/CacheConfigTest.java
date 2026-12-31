@@ -32,6 +32,8 @@ class CacheConfigTest {
             assertEquals(1, requests.get());
             CacheManager cacheManager = context.getBean(CacheManager.class);
             assertNotNull(cacheManager.getCache("tmdb-search"));
+            assertNotNull(cacheManager.getCache("tmdb-genres"));
+            assertNotNull(cacheManager.getCache("tmdb-browse"));
             assertNotNull(cacheManager.getCache("ai-search"));
         }
     }
